@@ -68,6 +68,12 @@ class LogTraceCorrelationTest {
         ManagedChannel channel = InProcessChannelBuilder.forName(name).build();
         try {
             AdServiceGrpc.newBlockingStub(channel).getAds(AdRequest.newBuilder().addContextKeys("kitchen").build());
+            // The handler logs "Served ..." just after the answer has gone out, on a pool thread: wait (monotonic deadline) for both
+            // lines before the capture is removed, or a slow machine loses the second one.
+            long logDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (newLines(out) < 2 && System.nanoTime() < logDeadline) {
+                Thread.sleep(10);
+            }
         } finally {
             channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
             server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
@@ -94,5 +100,9 @@ class LogTraceCorrelationTest {
             assertEquals(server1.getTraceId(), n.get("trace_id").asText(), n.toString());
             assertEquals(server1.getSpanId(), n.get("span_id").asText(), n.toString());
         }
+    }
+
+    private static long newLines(ByteArrayOutputStream out) {
+        return new String(out.toByteArray(), StandardCharsets.UTF_8).chars().filter(c -> c == '\n').count();
     }
 }

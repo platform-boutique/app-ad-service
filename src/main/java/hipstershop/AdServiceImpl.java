@@ -40,7 +40,8 @@ final class AdServiceImpl extends AdServiceGrpc.AdServiceImplBase {
         String statusCode = "0"; // OK
 
         try {
-            logger.info("Received ad request (context_keys={})", req.getContextKeysList());
+            // The context keys are the visitor's search words (the frontend passes them on as typed): only their number is logged.
+            logger.info("Received ad request ({} context keys)", req.getContextKeysCount());
 
             List<Ad> matches = catalog.match(req.getContextKeysList());
             List<Ad> ads = matches.isEmpty()
@@ -56,7 +57,7 @@ final class AdServiceImpl extends AdServiceGrpc.AdServiceImplBase {
             responseObserver.onNext(response);
             responseObserver.onCompleted();
 
-            logger.info("Served {} ads for context_keys={}", ads.size(), req.getContextKeysList());
+            logger.info("Served {} ads ({}) for {} context keys", ads.size(), adIds(ads), req.getContextKeysCount());
 
         } catch (StatusRuntimeException e) {
             logger.warn("GetAds failed with status {}", e.getStatus());
@@ -75,6 +76,11 @@ final class AdServiceImpl extends AdServiceGrpc.AdServiceImplBase {
             double elapsedSeconds = (System.nanoTime() - startNanos) / 1e9;
             metrics.recordCall("GetAds", statusCode, elapsedSeconds);
         }
+    }
+
+    /** The ids of the ads, from the ad config (never from the request). */
+    private static List<String> adIds(List<Ad> ads) {
+        return ads.stream().map(Ad::getId).toList();
     }
 
     @Override

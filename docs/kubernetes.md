@@ -50,7 +50,11 @@ resources:
   limits:   { cpu: "1", memory: 512Mi }
 ```
 
-The JVM sizes its heap from the container limit (default 25 %); the chart sets `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError`.
+The JVM sizes its heap from the container limit (default 25 %); the image sets `-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError` itself (start script, see Configuration). **The chart must not set `JAVA_TOOL_OPTIONS`** (`env.JAVA_TOOL_OPTIONS` in `values.yaml`): the JVM prints `Picked up JAVA_TOOL_OPTIONS: ...` on stderr for it at every start, a line that is not JSON. Remove that entry when the image of this change is deployed.
+
+**Logs:** set `OTEL_LOGS_EXPORTER=none` in the chart's `env` where a node collector reads stdout, so each line is stored once; traces, metrics and profiles are pushed as before.
+
+**Shutdown:** nothing to change. SIGTERM: in-flight calls get 3 s, then telemetry is flushed for at most 5 s, 8 s in all (`AdService.java` shutdown hook). That fits the chart's `terminationGracePeriodSeconds: 20` (`preStop` 5 s in the chart default, 0 in the `envs/*/common.yaml` overrides, as read on 2026-12-22); the grace period must stay above preStop + 8 s + 2 s margin = 15 s. The calls are in-memory lookups, so the 3 s drain needs no longer window.
 
 **Config / secrets:** no secrets. All env vars are plain `ConfigMap`/`env` values.
 

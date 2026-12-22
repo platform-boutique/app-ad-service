@@ -51,7 +51,7 @@ public final class AdService {
         try {
             catalog = AdCatalog.load(System.getenv("ADS_CONFIG"));
         } catch (AdConfigException e) {
-            logger.fatal("Invalid ad configuration, refusing to start: {}", e.getMessage());
+            logger.fatal("Invalid ad configuration, refusing to start", e);
             System.exit(1);
             return;
         }

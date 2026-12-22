@@ -45,3 +45,4 @@ The matching rules and the config schema are in the README. The counters are exp
 3. [The image HEALTHCHECK starts a short JVM in exec form](adr/0003-healthcheck-runs-a-jvm-in-exec-form.md)
 4. [Metrics are pushed over OTLP](adr/0004-metrics-pushed-over-otlp.md)
 5. [Server reflection registers v1 and v1alpha](adr/0005-reflection-v1-and-v1alpha.md)
+6. [Logs are read from stdout; the OTLP log push can be switched off](adr/0006-logs-from-stdout.md)

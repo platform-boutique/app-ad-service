@@ -147,6 +147,9 @@ task adService(type: CreateStartScripts) {
     applicationName = 'AdService'
     outputDir = new File(project.buildDir, 'tmp')
     classpath = startScripts.classpath
+    // JVM flags live in the start script, not in JAVA_TOOL_OPTIONS: the JVM prints "Picked up JAVA_TOOL_OPTIONS: ..." on
+    // stderr for that variable, a line that is not JSON. The script puts these before JAVA_OPTS, so JAVA_OPTS still wins.
+    defaultJvmOpts = ['-XX:MaxRAMPercentage=60', '-XX:+ExitOnOutOfMemoryError']
 }
 
 applicationDistribution.into('bin') {
