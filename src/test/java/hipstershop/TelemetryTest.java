@@ -14,6 +14,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class TelemetryTest {
@@ -84,6 +85,23 @@ class TelemetryTest {
     @MethodSource("profilingMatrix")
     void profilingEnabled_matrix(String name, Map<String, String> env, boolean expected) {
         assertEquals(expected, Telemetry.profilingEnabled(env), name);
+    }
+
+    // ---- OB-7 / I-23: OTEL_LOGS_EXPORTER switches only the log push ----
+
+    @ParameterizedTest(name = "OTEL_LOGS_EXPORTER=[{0}]")
+    @CsvSource(value = {"NULL,false,NULL", "'',false,NULL", "otlp,false,NULL", "OTLP,false,NULL", "none,true,NULL", "' None ',true,NULL",
+        "console,false,console", "'otlp,console',false,'otlp,console'", "' logging ',false,logging"}, nullValues = "NULL")
+    void logsExporter_none_switchesThePushOff(String value, boolean off, String unsupported) {
+        Map<String, String> env = value == null ? env() : env("OTEL_LOGS_EXPORTER", value);
+        assertEquals(off, Telemetry.logPushOff(env));
+        assertEquals(unsupported, Telemetry.unsupportedLogsExporter(env));
+    }
+
+    @Test
+    void logsExporter_doesNotSwitchTelemetryOffOrOn() {
+        assertTrue(Telemetry.telemetryEnabled(env("OTEL_EXPORTER_OTLP_ENDPOINT", "http://alloy:4317", "OTEL_LOGS_EXPORTER", "none")));
+        assertFalse(Telemetry.telemetryEnabled(env("OTEL_LOGS_EXPORTER", "otlp")));
     }
 
     // ---- OBS-02: resource attributes ----

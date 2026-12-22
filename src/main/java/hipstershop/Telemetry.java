@@ -38,7 +38,8 @@ import org.apache.logging.log4j.Logger;
 
 /**
  * Bootstraps all observability concerns:
- * - OpenTelemetry traces, metrics and logs, all pushed over OTLP/gRPC (→ Alloy → Tempo / Mimir / Loki)
+ * - OpenTelemetry traces, metrics and logs, all pushed over OTLP/gRPC (→ Alloy → Tempo / Mimir / Loki);
+ *   {@code OTEL_LOGS_EXPORTER=none} stops only the log push (the node collector reads stdout, OB-7 / I-23)
  * - Pyroscope continuous profiling (SDK push protocol; PYROSCOPE_ADDR may point at Alloy)
  */
 final class Telemetry {
@@ -62,6 +63,10 @@ final class Telemetry {
 
     /** Builds the SDK from {@code env}; {@code register} makes it the global OpenTelemetry (once per JVM). */
     static OpenTelemetrySdk create(Map<String, String> env, boolean register) {
+        String unsupported = unsupportedLogsExporter(env);
+        if (unsupported != null) {
+            logger.warn("OTEL_LOGS_EXPORTER=\"{}\" is not supported (none or otlp), logs are pushed over OTLP as if unset", unsupported);
+        }
         if (!telemetryEnabled(env)) {
             // No exporter, no background threads, no connection attempts: the SDK object only exists so the
             // rest of the service (gRPC interceptor, metrics instruments) can run unchanged.
@@ -89,25 +94,48 @@ final class Telemetry {
                 .build())
             .build();
 
-        SdkLoggerProvider loggerProvider = SdkLoggerProvider.builder()
-            .setResource(resource)
-            .addLogRecordProcessor(BatchLogRecordProcessor.builder(logExporter(env, endpoint))
-                .setExporterTimeout(EXPORT_TIMEOUT).build())
-            .build();
-
         OpenTelemetrySdkBuilder builder = OpenTelemetrySdk.builder()
             .setTracerProvider(tracerProvider)
             .setMeterProvider(meterProvider)
-            .setLoggerProvider(loggerProvider)
             .setPropagators(ContextPropagators.create(
                 TextMapPropagator.composite(W3CTraceContextPropagator.getInstance(), W3CBaggagePropagator.getInstance())));
+        boolean pushLogs = !logPushOff(env);
+        if (pushLogs) {
+            // OTEL_LOGS_EXPORTER=none: no log exporter, no processor, no connection; the appender gets the no-op below
+            builder.setLoggerProvider(SdkLoggerProvider.builder()
+                .setResource(resource)
+                .addLogRecordProcessor(BatchLogRecordProcessor.builder(logExporter(env, endpoint))
+                    .setExporterTimeout(EXPORT_TIMEOUT).build())
+                .build());
+        }
         OpenTelemetrySdk otelSdk = register ? builder.buildAndRegisterGlobal() : builder.build();
 
-        // Log4j2 records (configured in log4j2.xml via the OpenTelemetry appender) now flow to the SDK.
-        OpenTelemetryAppender.install(otelSdk);
+        // Log4j2 records (configured in log4j2.xml via the OpenTelemetry appender) now flow to the SDK, or, with the
+        // push off, to a no-op that drops them: the appender would otherwise keep the first records waiting for an install.
+        OpenTelemetryAppender.install(pushLogs ? otelSdk : OpenTelemetry.noop());
 
-        logger.info("OTel traces, metrics and logs initialised -> {} (OTLP/gRPC)", endpoint);
+        if (pushLogs) {
+            logger.info("OTel traces, metrics and logs initialised -> {} (OTLP/gRPC)", endpoint);
+        } else {
+            logger.info("OTel traces and metrics initialised -> {} (OTLP/gRPC); logs are not pushed (OTEL_LOGS_EXPORTER=none)", endpoint);
+        }
         return otelSdk;
+    }
+
+    /** {@code OTEL_LOGS_EXPORTER=none} (trimmed, any case): the logs are not pushed over OTLP; traces, metrics and profiles are unaffected. */
+    static boolean logPushOff(Map<String, String> env) {
+        String v = env.get("OTEL_LOGS_EXPORTER");
+        return v != null && v.trim().equalsIgnoreCase("none");
+    }
+
+    /** An {@code OTEL_LOGS_EXPORTER} value other than empty, {@code none} and {@code otlp}, as written; null otherwise. Such a value pushes. */
+    static String unsupportedLogsExporter(Map<String, String> env) {
+        String v = env.get("OTEL_LOGS_EXPORTER");
+        if (v == null) {
+            return null;
+        }
+        v = v.trim();
+        return v.isEmpty() || v.equalsIgnoreCase("none") || v.equalsIgnoreCase("otlp") ? null : v;
     }
 
     // Exporters honour the standard OTEL_EXPORTER_OTLP_HEADERS / _CERTIFICATE / _CLIENT_* variables (FUT-02, see OtlpEnv).
