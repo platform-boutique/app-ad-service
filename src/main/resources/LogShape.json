@@ -8,7 +8,7 @@
   },
   "severity": {
     "$resolver": "pattern",
-    "pattern": "%level{WARN=warning, lowerCase=true}",
+    "pattern": "%level{WARN=warning, FATAL=error, TRACE=debug, lowerCase=true}",
     "stackTraceEnabled": false
   },
   "message": {
@@ -18,6 +18,17 @@
   "error": {
     "$resolver": "exception",
     "field": "message"
+  },
+  "error_type": {
+    "$resolver": "exception",
+    "field": "className"
+  },
+  "stack": {
+    "$resolver": "exception",
+    "field": "stackTrace",
+    "stackTrace": {
+      "stringified": true
+    }
   },
   "context": {
     "$resolver": "mdc",

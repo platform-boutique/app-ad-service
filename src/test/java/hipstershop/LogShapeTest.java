@@ -22,6 +22,7 @@ import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.appender.OutputStreamAppender;
 import org.apache.logging.log4j.core.config.Configuration;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -142,14 +143,70 @@ class LogShapeTest {
     }
 
     @Test
-    void error_withAnException_hasAnErrorStringAndNoStackTrace() throws Exception {
-        log.error("GetAds failed", new IllegalStateException("boom"));
-        JsonNode n = only();
+    void severity_fatalIsError_andTraceIsDebug() throws Exception {
+        // the service's severities are debug, info, warning and error: Log4j's FATAL and TRACE are folded into them (P1-08 F5)
+        Configurator.setLevel(LogShapeTest.class.getName(), Level.TRACE);
+        try {
+            log.trace("t");
+            log.fatal("f");
+        } finally {
+            Configurator.setLevel(LogShapeTest.class.getName(), (Level) null);
+        }
+        List<JsonNode> l = lines();
+        assertEquals(2, l.size(), out.toString());
+        assertEquals("debug", l.get(0).get("severity").asText());
+        assertEquals("error", l.get(1).get("severity").asText());
+        assertEquals("f", l.get(1).get("message").asText());
+    }
+
+    @Test
+    void error_withAnException_hasMessageTypeAndTheStackAsOneString() throws Exception {
+        IllegalStateException e = new IllegalStateException("boom", new IllegalArgumentException("root cause"));
+        e.setStackTrace(java.util.Arrays.copyOf(e.getStackTrace(), 3));   // the test runner's frames would reach the 8000 character cut
+        log.error("GetAds failed", e);
+        JsonNode n = only();   // one line, one JSON object
         assertEquals("error", n.get("severity").asText());
         assertEquals("GetAds failed", n.get("message").asText());
         assertEquals("boom", n.get("error").asText());
-        assertFalse(out.toString().contains("\tat "), "no stack trace in the line");
+        assertEquals("java.lang.IllegalStateException", n.get("error_type").asText());
+        String stack = n.get("stack").asText();
+        assertTrue(stack.startsWith("java.lang.IllegalStateException: boom\n\tat hipstershop.LogShapeTest."), stack);
+        assertTrue(stack.contains("Caused by: java.lang.IllegalArgumentException: root cause"), stack);
+        assertFalse(out.toString().contains("\tat "), "the stack is inside the string, with escaped line breaks");
         assertFalse(n.has("stack_trace") || n.has("exception"));
+    }
+
+    @Test
+    void line_withoutAnException_hasNoErrorTypeOrStack() throws Exception {
+        log.error("no exception here");
+        JsonNode n = only();
+        assertFalse(n.has("error") || n.has("error_type") || n.has("stack"), n.toString());
+    }
+
+    @Test
+    void fatalWithAnException_isOneErrorLineWithTheStack() throws Exception {
+        log.fatal("uncaught exception in thread {}", "main", new NumberFormatException("For input string: \"notaport\""));
+        JsonNode n = only();
+        assertEquals("error", n.get("severity").asText());
+        assertEquals("uncaught exception in thread main", n.get("message").asText());
+        assertEquals("For input string: \"notaport\"", n.get("error").asText());
+        assertEquals("java.lang.NumberFormatException", n.get("error_type").asText());
+        assertTrue(n.get("stack").asText().contains("\n\tat "));
+    }
+
+    @Test
+    void aVeryDeepStack_isCutBelowTheContainerRuntimeLineLimit() throws Exception {
+        log.error("deep", deepException(3000));
+        String line = out.toString(StandardCharsets.UTF_8).trim();
+        assertFalse(line.contains("\n"), "still one line");
+        assertTrue(line.getBytes(StandardCharsets.UTF_8).length < 16 * 1024, "line of " + line.length() + " characters");
+        JsonNode n = JSON.readTree(line);
+        assertTrue(n.get("stack").asText().startsWith("java.lang.IllegalStateException: deep"));
+    }
+
+    /** An exception created {@code depth} calls deep: the JVM keeps up to 1024 of those frames. */
+    private static Throwable deepException(int depth) {
+        return depth == 0 ? new IllegalStateException("deep") : deepException(depth - 1);
     }
 
     @Test

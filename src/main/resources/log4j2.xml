@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   One log shape for all Everly services (APPLICATION-STANDARDS OBS-30): one JSON object per line on stdout with
-  timestamp (RFC3339 UTC, ms), severity (lower case), message, service, version, error (on exceptions) and
-  trace_id / span_id (only while a span is active; put into the thread context by the OpenTelemetry
-  context-data provider). The sys properties below are set by LogConfig.init() before the first logger exists.
+  timestamp (RFC3339 UTC, ms), severity (debug, info, warning, error: fatal is written as error, trace as debug),
+  message, service, version, error / error_type / stack (the message, the class and the stack trace as one string;
+  only on exceptions) and trace_id / span_id (only while a span is active; put into the thread context by the
+  OpenTelemetry context-data provider). A string is cut at 8000 characters so that a line stays below the 16 KiB
+  at which container runtimes split it. The sys properties below are set by LogConfig.init() before the first logger exists.
 -->
 <Configuration status="WARN">
   <Appenders>
     <Console name="STDOUT" target="SYSTEM_OUT">
-      <JsonTemplateLayout eventTemplateUri="classpath:LogShape.json">
+      <JsonTemplateLayout eventTemplateUri="classpath:LogShape.json" maxStringLength="8000">
         <EventTemplateAdditionalField key="service" value="${sys:ad.service.name:-ad-service}"/>
         <EventTemplateAdditionalField key="version" value="${sys:ad.service.version:-dev}"/>
       </JsonTemplateLayout>
