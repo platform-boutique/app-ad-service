@@ -20,8 +20,11 @@ RUN ./gradlew installDist --no-daemon
 # ---- Runtime stage ----
 FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70 AS runtime
 
-# Pick up Alpine security fixes published after the base image was built (the image scan fails on fixable HIGH/CRITICAL findings)
-RUN apk upgrade --no-cache
+# Pick up Alpine security fixes published after the base image was built (the image scan fails on fixable HIGH/CRITICAL findings).
+# The CI build cache (registry) reuses this layer while the instruction text is unchanged, and then keeps old packages: change
+# PACKAGES_AS_OF (a date) whenever the scan reports fixable findings that a clean local build does not show (2026-12-22: busybox, openssl).
+ARG PACKAGES_AS_OF=2026-12-22
+RUN echo "Alpine packages as of ${PACKAGES_AS_OF}" && apk upgrade --no-cache
 
 ARG SERVICE_VERSION=dev
 ARG SERVICE_COMMIT=unknown
