@@ -21,6 +21,7 @@ nav:
       - "3. Healthcheck runs a JVM in exec form": adr/0003-healthcheck-runs-a-jvm-in-exec-form.md
       - "4. Metrics pushed over OTLP": adr/0004-metrics-pushed-over-otlp.md
       - "5. Reflection v1 and v1alpha": adr/0005-reflection-v1-and-v1alpha.md
+      - "6. Logs from stdout": adr/0006-logs-from-stdout.md
 theme:
   name: material
   features:

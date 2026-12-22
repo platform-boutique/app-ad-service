@@ -22,6 +22,8 @@ Requirements: JDK 21 (the host has Java 1.8, so run Gradle in the `eclipse-temur
 
 Not run: a Kubernetes deployment, the real LGTM stack (Mimir, Tempo, Loki; only a debug receiver was used), Pyroscope profiles, arm64 (amd64 only by decision), `buf` locally (the pipeline's Proto check runs it; `ad.proto` is unchanged by this bundle), a Gradle dependency audit beyond Trivy.
 
+Run on 2026-12-22 (branch `final/ad-service`, P1-09 log changes): `./gradlew cleanTest test` 264 tests, 0 failures, 0 errors, 0 skipped; `compileJava compileTestJava` with `-Xlint:all` 0 warnings; `./gradlew build -x test` BUILD SUCCESSFUL; image built with `--pull --no-cache`, `trivy image --severity CRITICAL,HIGH` exit 0; `mkdocs build --strict` passed and the link check found 28 relative links in 17 pages, 0 broken; `pre-commit run --all-files` (private key, large files, secrets) passed. With the image and `local/check-logs.py` (startup with traffic and a Pyroscope address that answers 422, collector unreachable, invalid `ADS_CONFIG`, uncaught exception, out of memory, `SIGQUIT`): every rule passed except `Terminating due to java.lang.OutOfMemoryError` and the thread dump, which the JVM writes (on `main` the same run also failed on `Picked up JAVA_TOOL_OPTIONS`, the Pyroscope lines, severity `fatal` and the search words). `OTEL_LOGS_EXPORTER=none` against a throwaway Alloy and Loki: 28 stdout lines, 0 records in Loki; without it 28 and 28. `-XX:+PrintFlagsFinal` in the image with no `JAVA_TOOL_OPTIONS`: `MaxRAMPercentage = 60.000000` and `ExitOnOutOfMemoryError = true` (command line). Not run: semgrep (not installed on this host), the compose shop smoke, a Kubernetes deployment.
+
 ## Running locally
 
 Requirements: JDK 21, Docker, [`grpcurl`](https://github.com/fullstorydev/grpcurl).
@@ -77,6 +79,7 @@ grpcurl -plaintext -import-path ../email-service/proto -proto health.proto \
 │   │   ├── Metrics.java         # rpc_server_*, ads_*_total and build_info OTel metrics
 │   │   ├── Telemetry.java       # OTel SDK + Pyroscope init, env contract, bounded shutdown
 │   │   ├── LogConfig.java       # LOG_LEVEL / service name / version for log4j2.xml, java.util.logging bridge
+│   │   ├── PyroscopeLog.java    # the Pyroscope agent's own messages, handed to Log4j2
 │   │   ├── OtlpEnv.java         # OTEL_EXPORTER_OTLP_* headers and TLS files
 │   │   ├── HealthCheck.java     # the image HEALTHCHECK: asks the local server for grpc.health.v1 status
 │   │   └── BuildInfo.java       # version (SERVICE_VERSION, manifest, dev) and commit

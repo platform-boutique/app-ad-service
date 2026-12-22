@@ -3,7 +3,8 @@
 - The ads are read once at start (bundled `ads.json` or `ADS_CONFIG`); changing them means restarting the process.
 - Impression/click counters and the rotation counter are in memory and per process: they reset on restart and are not shared between replicas.
 - The keywords of the bundled ads are a copy of the catalog's category words; categories added to the catalog later fall back to random ads until they are added to the config.
-- With an OTLP endpoint set but unreachable, the exporters log errors periodically; set no endpoint, or `OTEL_SDK_DISABLED=true`, to turn telemetry off.
+- With an OTLP endpoint set but unreachable, the exporters log errors periodically; set no endpoint, or `OTEL_SDK_DISABLED=true`, to turn telemetry off. Each such line now carries the exception class and stack (about 1.5 KB instead of 0.3 KB); with `OTEL_LOGS_EXPORTER=none` the log exporter's share of them is gone.
+- Two things the JVM writes are not JSON and cannot be changed from the application: `Terminating due to java.lang.OutOfMemoryError: Java heap space` (one line, exit code 3) and the multi-line thread dump after `SIGQUIT`. The node collector has to join them ([ADR 6](adr/0006-logs-from-stdout.md)).
 - Graceful shutdown: `server.shutdown()`, then up to 3 s for in-flight RPCs (then `shutdownNow()`), then up to 5 s to flush telemetry; a `terminationGracePeriodSeconds` of 10 to 15 s is plenty. The Pyroscope agent is not stopped, so the last seconds of CPU samples are dropped.
 - Under plain Docker or Compose the image `HEALTHCHECK` starts a JVM every 10 s (about 1.2 to 1.7 s wall time and about 79 MB peak memory per run, measured 2026-11-22: [Operations](operations.md#cost-of-the-image-healthcheck)). Kubernetes uses its own gRPC probes and does not run it.
 - Metrics are pushed over OTLP, there is no scrape endpoint ([ADR 4](adr/0004-metrics-pushed-over-otlp.md)); logs have no `request_id` (gRPC backends identify a request by `trace_id`, decision 2026-11-14).

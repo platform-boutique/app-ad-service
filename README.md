@@ -94,7 +94,8 @@ All configuration is via environment variables. Nothing is required; every varia
 |---|---|---|
 | `PORT` | `9555` | gRPC listen port |
 | `ADS_CONFIG` | unset (bundled `ads.json`) | Path of a JSON ad config that replaces the bundled one (schema above). Invalid or unreadable = the process exits 1 at start |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (telemetry off) | OTLP/**gRPC** endpoint for **traces, metrics and logs**: an absolute http(s) URL, e.g. `http://alloy.monitoring.svc.cluster.local:4317`. Telemetry is on iff this is a valid URL; empty or malformed (`alloy:4317`, `ftp://...`) means off with one warning, never a crash. The legacy `COLLECTOR_SERVICE_ADDR` is **removed** |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (telemetry off) | OTLP/**gRPC** endpoint for **traces, metrics and logs** (logs: see `OTEL_LOGS_EXPORTER`): an absolute http(s) URL, e.g. `http://alloy.monitoring.svc.cluster.local:4317`. Telemetry is on iff this is a valid URL; empty or malformed (`alloy:4317`, `ftp://...`) means off with one warning, never a crash. The legacy `COLLECTOR_SERVICE_ADDR` is **removed** |
+| `OTEL_LOGS_EXPORTER` | unset (`otlp`) | `none` (trimmed, any case): the logs are not pushed over OTLP, they are on stdout only; traces, metrics and profiles are not affected. In the cluster `none`, where a node collector reads stdout. Unset or `otlp`: pushed; any other value gives one warning and pushes. Only read when telemetry is on |
 | `OTEL_SDK_DISABLED` | unset | `true` (trimmed, case-insensitive) forces all telemetry and profiling off even if endpoints are set |
 | `ENABLE_PROFILING` | unset | `0` forces profiling off; `1` alone starts nothing (profiling needs `PYROSCOPE_ADDR`). The legacy `ENABLE_TRACING` is **removed** (the compose files still set it; it is ignored here) |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `15000` | Milliseconds between metric pushes |
@@ -102,16 +103,18 @@ All configuration is via environment variables. Nothing is required; every varia
 | `SERVICE_VERSION` | jar manifest `Implementation-Version` (build property `-PappVersion`, default `dev`) | `service.version`, the `version` log field, the `build_info` metric and the Pyroscope `version` tag |
 | `SERVICE_COMMIT` | `unknown` | `commit` in the `starting` log line and in the `build_info` metric (set by the image build from the `SERVICE_COMMIT` build arg) |
 | `DEPLOYMENT_ENVIRONMENT` | `local` | `deployment.environment` resource attribute and the Pyroscope `environment` tag |
-| `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn`/`warning`, `error`, `fatal`; anything else = `info` |
+| `LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn`/`warning`, `error`, `fatal`; anything else = `info`. The written `severity` is always `debug`, `info`, `warning` or `error` (`trace` is written as `debug`, `fatal` as `error`) |
 | `OTEL_EXPORTER_OTLP_HEADERS` (also `_TRACES_` / `_METRICS_` / `_LOGS_HEADERS`) | unset | Extra headers on every OTLP export, `key1=value1,key2=value2` with percent-encoded values (tenant or auth, FUT-02). The signal-specific variable replaces the general one for its signal. Values are never logged |
 | `OTEL_EXPORTER_OTLP_CERTIFICATE`, `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `OTEL_EXPORTER_OTLP_CLIENT_KEY` (also with `_TRACES_` / `_METRICS_` / `_LOGS_`) | unset | PEM files: the CA that signs the collector certificate, and for mutual TLS the client certificate and its PKCS#8 key. An unreadable file is logged by path and ignored (the default trust store stays; this never weakens the connection). Used with an `https://` endpoint |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_TRACES_SAMPLER`(`_ARG`) | not read | OTLP/gRPC and parent-based always-on sampling are fixed in `Telemetry.java`; `service.namespace` is always `everly` |
 | `PYROSCOPE_ADDR` | unset (profiling off) | Profiles use the Pyroscope SDK push protocol (**not** OTLP). Point it at Alloy (`http://alloy.monitoring.svc.cluster.local:4040`), which forwards to Pyroscope, or directly at Pyroscope. There is no default address |
 
+**JVM flags** are not environment variables of the service: `-XX:MaxRAMPercentage=60` and `-XX:+ExitOnOutOfMemoryError` are the default options of the start script `bin/AdService` (`build.gradle`, task `adService`). `JAVA_OPTS` (read after them, so it wins) adds or overrides flags. Do not set `JAVA_TOOL_OPTIONS`: the JVM prints `Picked up JAVA_TOOL_OPTIONS: ...` on stderr at every start, a line that is not JSON.
+
 Notes:
 
 - Telemetry is **pushed**, not scraped: traces, metrics and logs share one OTLP/gRPC endpoint (Alloy); profiles go to Pyroscope (via Alloy). `service.instance.id` is the pod hostname, so replicas stay distinct in Mimir.
-- The former Prometheus endpoint (`METRICS_PORT`) no longer exists. Logs go to stdout as JSON (shape below) and are additionally exported over OTLP with trace ids.
+- The former Prometheus endpoint (`METRICS_PORT`) no longer exists. Logs go to stdout as JSON (shape below) and, unless `OTEL_LOGS_EXPORTER=none`, are additionally exported over OTLP with trace ids.
 - With no (or an invalid) endpoint, telemetry is off: no exporters, no background connections. With an endpoint that is not reachable the service still starts and serves; exporters are asynchronous with bounded queues (2048 records, dropped when full) and a 3 s deadline per export, export errors appear as (throttled) JSON lines. On SIGTERM the server gets 3 s to finish in-flight calls, telemetry up to 5 s to flush.
 
 ## Container image
@@ -123,7 +126,7 @@ Multi-stage [`Dockerfile`](Dockerfile):
 | builder | `eclipse-temurin:21-jdk-alpine` | installs `libc6-compat` (needed by `protoc-gen-grpc-java` on musl), resolves deps, `./gradlew installDist` |
 | runtime | `eclipse-temurin:21-jre-alpine` | copies `build/install/hipstershop`, runs as `10001:10001` |
 
-- **Entrypoint:** `bin/AdService` (working dir `/app`). Honours `JAVA_OPTS` / `JAVA_TOOL_OPTIONS`.
+- **Entrypoint:** `bin/AdService` (working dir `/app`). The JVM flags `-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError` are default options of this start script; `JAVA_OPTS` and `AD_SERVICE_OPTS` come after them and win. `JAVA_TOOL_OPTIONS` is not used and must not be set: the JVM prints a plain-text `Picked up JAVA_TOOL_OPTIONS` line for it at every start.
 - **User:** numeric `USER 10001:10001` (`appuser`/`appgroup`, created with these fixed ids; `id` in the container prints `uid=10001(appuser) gid=10001(appgroup)`). Build args `SERVICE_VERSION` (default `dev`) and `SERVICE_COMMIT` (default `unknown`) set the OCI labels `version`/`revision` (plus `source`, `licenses=Apache-2.0`) and the ENV of the same names.
 - **EXPOSE:** `9555`.
 - **Docker `HEALTHCHECK`:** exec form (no shell, nc or curl): `java -cp "/app/lib/*" hipstershop.HealthCheck` asks the local server for its standard `grpc.health.v1` status and exits 0 only for `SERVING` (`PORT` honoured, default 9555; heap capped at 32 MB for the probe). It starts a JVM every 10 s (about 1.2 to 1.7 s wall time, about 79 MB peak memory per run, measured 2026-11-22: `docs/operations.md`, `docs/adr/0003-healthcheck-runs-a-jvm-in-exec-form.md`). Kubernetes ignores it and uses gRPC probes (below).
@@ -184,7 +187,11 @@ resources:
   limits:   { cpu: "1", memory: 512Mi }
 ```
 
-The JVM sizes its heap from the container limit (default 25 %); the chart sets `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError`.
+The JVM sizes its heap from the container limit (default 25 %); the image sets `-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError` itself (start script, see Configuration). **The chart must not set `JAVA_TOOL_OPTIONS`** (`env.JAVA_TOOL_OPTIONS` in `values.yaml`): the JVM prints `Picked up JAVA_TOOL_OPTIONS: ...` on stderr for it at every start, a line that is not JSON. Remove that entry when the image of this change is deployed.
+
+**Logs:** set `OTEL_LOGS_EXPORTER=none` in the chart's `env` where a node collector reads stdout, so each line is stored once; traces, metrics and profiles are pushed as before.
+
+**Shutdown:** nothing to change. SIGTERM: in-flight calls get 3 s, then telemetry is flushed for at most 5 s, 8 s in all (`AdService.java` shutdown hook). That fits the chart's `terminationGracePeriodSeconds: 20` (`preStop` 5 s in the chart default, 0 in the `envs/*/common.yaml` overrides, as read on 2026-12-22); the grace period must stay above preStop + 8 s + 2 s margin = 15 s. The calls are in-memory lookups, so the 3 s drain needs no longer window.
 
 **Config / secrets:** no secrets. All env vars are plain `ConfigMap`/`env` values.
 
@@ -202,7 +209,7 @@ and was verified under the `restricted` Pod Security Standard on the earlier loc
 |---|---|---|
 | **Traces** | OpenTelemetry SDK, OTLP/gRPC span exporter (`BatchSpanProcessor`); inbound spans from the `opentelemetry-grpc-1.6` server interceptor; W3C `traceparent` propagation; parent-based always-on sampling | `OTEL_EXPORTER_OTLP_ENDPOINT` → Alloy → Tempo |
 | **Metrics** | OTel SDK instruments in `Metrics.java`, pushed by a `PeriodicMetricReader` over OTLP/gRPC every 15 s (replaces the old Micrometer/Prometheus endpoint) | Alloy → Mimir |
-| **Logs** | Log4j2 `JsonTemplateLayout` (`LogShape.json`): the standard Everly JSON shape to stdout **and** the OpenTelemetry appender (OTLP/gRPC, with `trace_id`/`span_id`) | Alloy -> Loki (Alloy also reads container stdout) |
+| **Logs** | Log4j2 `JsonTemplateLayout` (`LogShape.json`): the standard Everly JSON shape to stdout, plus the OpenTelemetry appender (OTLP/gRPC, with `trace_id`/`span_id`) unless `OTEL_LOGS_EXPORTER=none` | stdout -> node collector -> Loki (cluster); OTLP -> Alloy -> Loki (local stack) |
 | **Profiles** | Pyroscope Java agent (`ITIMER`), pushed to `PYROSCOPE_ADDR`; tags `service_name`, `version`, `environment` | Alloy `:4040` → Pyroscope |
 
 Metric names: `rpc_server_duration_seconds_{bucket,count,sum}` (explicit buckets 1 ms … 10 s), `rpc_server_requests_total`, `rpc_server_active_requests`, labelled `rpc_system`, `rpc_service`, `rpc_method`, `rpc_grpc_status_code`. The gRPC instrumentation library additionally emits `rpc_server_duration_milliseconds_*` (unused by the dashboard).
@@ -211,13 +218,13 @@ Ad counters (OTel counters, `ad_id` attribute): `ads_impressions_total` (one per
 
 Every series carries `job="ad-service"` (from `service.name`) and `instance=<pod name>` (`service.instance.id`), which is what the Grafana dashboards select on. Logs land in Loki with `service_name="ad-service"` and trace/span ids, so a log line links to its trace.
 
-**Log shape (OBS-30).** One JSON object per line on stdout, nothing else on stdout/stderr (the OpenTelemetry SDK's `java.util.logging` output is bridged into the same shape):
+**Log shape (OBS-30).** One JSON object per line on stdout, nothing else on stdout/stderr except the two JVM messages named below (the OpenTelemetry SDK's `java.util.logging` output and the Pyroscope agent's messages are bridged into the same shape):
 
 ```json
-{"timestamp":"2026-11-13T16:55:46.596Z","severity":"info","message":"Served 2 ads for context_keys=[women]","service":"ad-service","version":"dev","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7"}
+{"timestamp":"2026-11-13T16:55:46.596Z","severity":"info","message":"Served 2 ads ([women-1, women-2]) for 1 context keys","service":"ad-service","version":"dev","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7"}
 ```
 
-`timestamp` RFC3339 UTC (milliseconds), `severity` lower case (`debug`, `info`, `warning`, `error`, `fatal`), `message`, `service`, `version`; `trace_id` / `span_id` only while a span is active (the `opentelemetry-log4j-context-data` provider copies them from the current span into the Log4j thread context; the gRPC server interceptor makes the span current for the handlers); `error` (the exception message, no stack trace) on `logger.error(msg, throwable)`; `commit` on the `starting` line (which also carries `version`). The service has no request id. Nothing personal is logged: the lines carry ad ids, context keys (department/category words) and counts. Uncaught exceptions and an invalid ad config are logged through the same layout (`fatal`). `LogShapeTest` pins the shape against the real `log4j2.xml`.
+`timestamp` RFC3339 UTC (milliseconds), `severity` (`debug`, `info`, `warning`, `error`; Log4j `FATAL` is written as `error` and `TRACE` as `debug`), `message`, `service`, `version`; `trace_id` / `span_id` only while a span is active (the `opentelemetry-log4j-context-data` provider copies them from the current span into the Log4j thread context; the gRPC server interceptor makes the span current for the handlers); on `logger.error(msg, throwable)` (and every other level with a throwable) `error` (the exception message), `error_type` (the class) and `stack` (the stack trace as one string inside the object, cut at 8000 characters); `commit` on the `starting` line (which also carries `version`). The service has no request id. Nothing personal is logged: the lines carry ad ids and counts, and the number of context keys, never the keys themselves (they are the visitor's search words as typed). Uncaught exceptions and an invalid ad config are logged through the same layout (`error`, with `stack`). The Pyroscope agent's own messages (`Profiling started`, failed uploads) and `java.util.logging` go through Log4j2 too. What the JVM itself writes is not JSON: `Terminating due to java.lang.OutOfMemoryError: Java heap space` (exit code 3) and the thread dump after `SIGQUIT`. `LogShapeTest` pins the shape against the real `log4j2.xml`; decision: `docs/adr/0006-logs-from-stdout.md`.
 
 **Metrics** are pushed over OTLP, there is no scrape endpoint (documented exception to the port-9090 rule: the Java service delivers its RED series over OTLP). `build_info{service,version,commit}` is a gauge with value 1. JVM runtime metrics (`opentelemetry-runtime-telemetry-java17`, JMX based): `jvm.memory.*`, `jvm.gc.*`, `jvm.thread.count`, `jvm.class.*`, `jvm.cpu.*` (Prometheus `jvm_memory_used_bytes` and the like).
 
@@ -302,6 +309,8 @@ Requirements: JDK 21 (the host has Java 1.8, so run Gradle in the `eclipse-temur
 
 Not run: a Kubernetes deployment, the real LGTM stack (Mimir, Tempo, Loki; only a debug receiver was used), Pyroscope profiles, arm64 (amd64 only by decision), `buf` locally (the pipeline's Proto check runs it; `ad.proto` is unchanged by this bundle), a Gradle dependency audit beyond Trivy.
 
+Run on 2026-12-22 (branch `final/ad-service`, P1-09 log changes): `./gradlew cleanTest test` 264 tests, 0 failures, 0 errors, 0 skipped; `compileJava compileTestJava` with `-Xlint:all` 0 warnings; `./gradlew build -x test` BUILD SUCCESSFUL; image built with `--pull --no-cache`, `trivy image --severity CRITICAL,HIGH` exit 0; `mkdocs build --strict` passed and the link check found 28 relative links in 17 pages, 0 broken; `pre-commit run --all-files` (private key, large files, secrets) passed. With the image and `local/check-logs.py` (startup with traffic and a Pyroscope address that answers 422, collector unreachable, invalid `ADS_CONFIG`, uncaught exception, out of memory, `SIGQUIT`): every rule passed except `Terminating due to java.lang.OutOfMemoryError` and the thread dump, which the JVM writes (on `main` the same run also failed on `Picked up JAVA_TOOL_OPTIONS`, the Pyroscope lines, severity `fatal` and the search words). `OTEL_LOGS_EXPORTER=none` against a throwaway Alloy and Loki: 28 stdout lines, 0 records in Loki; without it 28 and 28. `-XX:+PrintFlagsFinal` in the image with no `JAVA_TOOL_OPTIONS`: `MaxRAMPercentage = 60.000000` and `ExitOnOutOfMemoryError = true` (command line). Not run: semgrep (not installed on this host), the compose shop smoke, a Kubernetes deployment.
+
 ## Project structure
 
 ```
@@ -316,6 +325,7 @@ Not run: a Kubernetes deployment, the real LGTM stack (Mimir, Tempo, Loki; only 
 │   │   ├── Metrics.java         # rpc_server_*, ads_*_total and build_info OTel metrics
 │   │   ├── Telemetry.java       # OTel SDK + Pyroscope init, env contract, bounded shutdown
 │   │   ├── LogConfig.java       # LOG_LEVEL / service name / version for log4j2.xml, java.util.logging bridge
+│   │   ├── PyroscopeLog.java    # the Pyroscope agent's own messages, handed to Log4j2
 │   │   ├── OtlpEnv.java         # OTEL_EXPORTER_OTLP_* headers and TLS files
 │   │   ├── HealthCheck.java     # the image HEALTHCHECK: asks the local server for grpc.health.v1 status
 │   │   └── BuildInfo.java       # version (SERVICE_VERSION, manifest, dev) and commit
@@ -340,7 +350,8 @@ Not run: a Kubernetes deployment, the real LGTM stack (Mimir, Tempo, Loki; only 
 - The callers (frontend, load generator) are changed in their own repositories; this repo only provides the server side. The proto change is additive, so old callers keep working.
 - The `/?category=<id>` links only work once the frontend supports the `category` query parameter (not part of this repo).
 - Ad copy promises nothing the shop does not do (owner decision 2026-11-13): no prices, discounts, free shipping/returns or gift wrap, because the shop has no such logic (shipping is a flat per-zone tariff shown in the cart). The copy only names product groups that exist in the catalog seed. `AdsMapTest.bundledCopy_makesNoOffers` fails if a price, percentage, "free", "off", "for 2" or "gift wrap" wording comes back.
-- With an endpoint set but unreachable, the exporters log errors periodically (set none, or OTEL_SDK_DISABLED=true, to turn telemetry off).
+ Each such line now carries the exception class and stack (about 1.5 KB instead of 0.3 KB); with `OTEL_LOGS_EXPORTER=none` the log exporter's share of them is gone.
+- Two things the JVM writes are not JSON and cannot be changed from the application: `Terminating due to java.lang.OutOfMemoryError: Java heap space` (one line, exit code 3) and the multi-line thread dump after `SIGQUIT`. The node collector has to join them (`docs/adr/0006-logs-from-stdout.md`).
 - Graceful shutdown: `server.shutdown()`, then up to 3 s for in-flight RPCs (then `shutdownNow()`), then up to 5 s to flush telemetry; `terminationGracePeriodSeconds` of 10-15 s is plenty.
 - The Pyroscope agent is not stopped on SIGTERM, so the last seconds of CPU samples are dropped.
 - Under plain Docker or Compose the image `HEALTHCHECK` starts a JVM every 10 s (about 1.2 to 1.7 s wall time and about 79 MB peak memory per run, measured 2026-11-22: `docs/operations.md`). Kubernetes uses its own gRPC probes and does not run it.
