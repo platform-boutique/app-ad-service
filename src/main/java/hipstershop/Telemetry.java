@@ -221,14 +221,14 @@ final class Telemetry {
         }
         String pyroscopeAddr = env.get("PYROSCOPE_ADDR").trim();
 
-        PyroscopeAgent.start(
-            new Config.Builder()
-                .setApplicationName(LogConfig.serviceName(env))
-                .setProfilingEvent(EventType.ITIMER)
-                .setServerAddress(pyroscopeAddr)
-                .setLabels(profileLabels(env))
-                .build()
-        );
+        Config config = new Config.Builder()
+            .setApplicationName(LogConfig.serviceName(env))
+            .setProfilingEvent(EventType.ITIMER)
+            .setServerAddress(pyroscopeAddr)
+            .setLabels(profileLabels(env))
+            .build();
+        // The agent's own messages ("Profiling started", failed uploads) go through Log4j2, not to stderr as plain text.
+        PyroscopeAgent.start(new PyroscopeAgent.Options.Builder(config).setLogger(new PyroscopeLog()).build());
 
         logger.info("Pyroscope profiling initialised -> {}", pyroscopeAddr);
     }
